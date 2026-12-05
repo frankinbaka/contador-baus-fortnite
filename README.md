@@ -14,7 +14,8 @@ Baixe o **`ContadorDeBaus.exe`** na página de [Releases](../../releases/latest)
 - **Conta cada tesouro** pelo selo **"VOCÊ ENCONTROU …"**.
 - **Fecha a partida sozinho** na tela **"SUA COLOCAÇÃO"** ou **"RESUMO DA PARTIDA"**, e conta os tesouros mostrados no resumo.
 - **Histórico**: 1ª partida 20 baús, 2ª 30 baús… com o total e a média.
-- **Contador na tela**: uma caixinha com BAÚS e TESOUROS por cima do jogo, no canto que você escolher.
+- **Placar na tela**: um baú com o número de BAÚS bem grande e os TESOUROS logo abaixo, por cima do jogo, no canto que você escolher. Para usar outra imagem de baú, coloque um `bau.png` (fundo transparente) ao lado do programa.
+- **Sessão longa (eventos)**: desmarque *"Finalizar sozinho no fim de cada partida"* e ele soma tudo, partida após partida, até você apertar **F9**.
 - **Rotas de baús**: clique no mapa onde caiu e ele monta a rota que abre mais baús no tempo escolhido, mostrando a etapa atual e um mapinha no contador do jogo.
 - **Pasta `conferir`**: guarda uma foto pequena de cada contagem (as últimas 200), pra você conferir se algo foi contado errado.
 

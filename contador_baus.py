@@ -76,6 +76,7 @@ CONFIG_PADRAO = {
     "rota_segundos_por_bau": 7,       # abrir + pegar os itens
     "overlay_mapa_rota": True,        # mapinha da rota no contador do jogo
     "overlay_tamanho_mapa": 200,
+    "finalizar_no_fim_da_partida": True,  # desligado: soma tudo até você apertar F9 (ex.: evento de 2 h)
 }
 
 
@@ -436,6 +437,132 @@ class Detector(threading.Thread):
 
 
 # ------------------------------------------------------- contador na tela
+COR_CHAVE = "#ff00fe"          # cor que vira transparente no contador do jogo
+_FONTES = {}
+
+
+def _fonte(tam, pesada=True):
+    from PIL import ImageFont
+    chave = (tam, pesada)
+    if chave not in _FONTES:
+        nomes = ["seguibl.ttf", "segoeuib.ttf", "arialbd.ttf"] if pesada else ["segoeuib.ttf", "arialbd.ttf"]
+        for n in nomes:
+            try:
+                _FONTES[chave] = ImageFont.truetype(os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts", n), tam)
+                break
+            except OSError:
+                continue
+        else:
+            _FONTES[chave] = ImageFont.load_default(tam)
+    return _FONTES[chave]
+
+
+def _desenhar_bau(d, x, y, s):
+    """Baú de madeira com cantoneiras douradas (desenho próprio). (x, y) = canto sup. esquerdo."""
+    P = lambda *v: [x + v[i] * s if i % 2 == 0 else y + v[i] * s for i in range(len(v))]
+    escuro, madeira, madeira2 = (45, 22, 8), (122, 72, 34), (150, 92, 44)
+    ouro, ouro2 = (255, 205, 60), (196, 138, 22)
+    lw = max(2, int(3 * s))
+    # corpo e tampa
+    d.rounded_rectangle(P(6, 46, 96, 92), radius=6 * s, fill=madeira, outline=escuro, width=lw)
+    d.rounded_rectangle(P(4, 16, 98, 50), radius=20 * s, fill=madeira2, outline=escuro, width=lw)
+    for yy in (60, 76):     # tábuas
+        d.line(P(10, yy, 92, yy), fill=(90, 50, 22), width=max(1, int(2 * s)))
+    d.line(P(10, 32, 92, 32), fill=(115, 68, 30), width=max(1, int(2 * s)))
+    # faixas douradas
+    for x0 in (14, 76):
+        d.rectangle(P(x0, 18, x0 + 12, 90), fill=ouro, outline=ouro2, width=max(1, int(2 * s)))
+        d.ellipse(P(x0 + 2, 24, x0 + 10, 32), fill=(170, 80, 220), outline=(90, 30, 130))
+        d.ellipse(P(x0 + 2, 74, x0 + 10, 82), fill=(170, 80, 220), outline=(90, 30, 130))
+    d.rectangle(P(4, 44, 98, 52), fill=ouro, outline=ouro2, width=max(1, int(2 * s)))
+    # fechadura
+    d.rounded_rectangle(P(40, 36, 62, 64), radius=5 * s, fill=ouro, outline=escuro, width=lw)
+    d.ellipse(P(47, 43, 55, 51), fill=escuro)
+    d.polygon(P(49, 49, 53, 49, 54, 58, 48, 58), fill=escuro)
+    # brilho
+    d.line(P(30, 22, 70, 22), fill=(205, 140, 80), width=max(1, int(2 * s)))
+
+
+_IMG_BAU = []
+
+
+def imagem_bau():
+    """bau.png ao lado do programa (ou embutido no .exe); se não tiver, usa o baú desenhado."""
+    if not _IMG_BAU:
+        from PIL import Image
+        img = None
+        for pasta in (PASTA, os.path.join(PASTA, "assets"), os.path.join(PASTA_PACOTE, "assets")):
+            try:
+                img = Image.open(os.path.join(pasta, "bau.png")).convert("RGBA")
+                break
+            except OSError:
+                continue
+        _IMG_BAU.append(img)
+    return _IMG_BAU[0]
+
+
+def desenhar_placar(baus, tesouros, escala=1.0):
+    """Placar do jogo: baú, 'BAÚS' + número grande, e os tesouros logo abaixo. Devolve imagem RGB
+    com o fundo na COR_CHAVE (que a janela deixa transparente)."""
+    from PIL import Image, ImageDraw
+    k = 3                                   # desenha 3x maior e reduz (bordas lisas)
+    s = escala * k
+    f_tit, f_num, f_tes = _fonte(int(17 * s)), _fonte(int(50 * s)), _fonte(int(15 * s))
+    num = str(baus)
+    tmp = ImageDraw.Draw(Image.new("L", (1, 1)))
+    larg_num = tmp.textlength(num, font=f_num)
+    larg_tit = tmp.textlength("BAÚS", font=f_tit)
+    x_txt = 128 * s
+    W = int(max(x_txt + max(larg_num, larg_tit) + 26 * s, 230 * s))
+    H = int(136 * s)
+    img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    # painel principal (azul-escuro com borda clara)
+    px0, py0, px1, py1 = 66 * s, 10 * s, W - 4 * s, 98 * s
+    painel = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    grad = Image.new("RGBA", (1, int(py1 - py0)))
+    for i in range(grad.height):
+        t = i / max(1, grad.height - 1)
+        grad.putpixel((0, i), (int(52 - 30 * t), int(66 - 38 * t), int(120 - 62 * t), 255))
+    grad = grad.resize((int(px1 - px0), grad.height))
+    masc = Image.new("L", grad.size, 0)
+    ImageDraw.Draw(masc).rounded_rectangle((0, 0, grad.width - 1, grad.height - 1), radius=int(16 * s), fill=255)
+    painel.paste(grad, (int(px0), int(py0)), masc)
+    img.alpha_composite(painel)
+    d.rounded_rectangle((px0, py0, px1, py1), radius=16 * s, outline=(200, 210, 240), width=int(3 * s))
+    d.rounded_rectangle((px0 + 5 * s, py0 + 5 * s, px1 - 5 * s, py1 - 5 * s), radius=12 * s,
+                        outline=(70, 88, 150), width=int(1.5 * s))
+    # textos
+    d.text((x_txt, py0 + 10 * s), "BAÚS", font=f_tit, fill=(240, 244, 255))
+    d.text((x_txt - 2 * s, py0 + 26 * s), num, font=f_num, fill=(255, 207, 58),
+           stroke_width=int(3 * s), stroke_fill=(60, 34, 0))
+    # tesouros: pílula menor logo abaixo
+    txt_t = f"TESOUROS  {tesouros}"
+    lt = d.textlength(txt_t, font=f_tes)
+    tx0, ty0 = 92 * s, 100 * s
+    tx1, ty1 = tx0 + lt + 26 * s, 130 * s
+    d.rounded_rectangle((tx0, ty0, tx1, ty1), radius=12 * s, fill=(18, 26, 56, 255),
+                        outline=(111, 227, 255), width=int(2 * s))
+    d.text((tx0 + 13 * s, ty0 + 5 * s), txt_t, font=f_tes, fill=(111, 227, 255))
+    # baú por cima do canto do painel
+    foto = imagem_bau()
+    if foto is not None:
+        lado = int(122 * s)
+        b = foto.copy()
+        b.thumbnail((lado, lado), Image.LANCZOS)
+        img.alpha_composite(b, (int(2 * s), int(max(0, 58 * s - b.height / 2))))
+    else:
+        _desenhar_bau(d, 2 * s, 8 * s, s)
+    img = img.resize((max(1, W // k), max(1, H // k)), Image.LANCZOS)
+    # junta com a cor-chave sem deixar borda rosa: meio-transparente vira escuro
+    r, g, b, a = img.split()
+    fundo = Image.new("RGB", img.size, (11, 10, 26))
+    fundo.paste(img.convert("RGB"), mask=a)
+    chave = Image.new("RGB", img.size, COR_CHAVE)
+    chave.paste(fundo, mask=a.point(lambda v: 255 if v >= 110 else 0))
+    return chave
+
+
 class Overlay:
     """Janelinha sem borda, sempre por cima e que deixa o clique passar."""
 
@@ -445,15 +572,14 @@ class Overlay:
         self.win.overrideredirect(True)
         self.win.attributes("-topmost", True)
         self.win.attributes("-alpha", cfg["overlay_opacidade"])
-        self.win.configure(bg="#120d24")
+        self.win.configure(bg=COR_CHAVE)
+        self.win.attributes("-transparentcolor", COR_CHAVE)
         fs = cfg["overlay_tamanho_fonte"]
-        caixa = tk.Frame(self.win, bg="#120d24", padx=12, pady=6,
-                         highlightthickness=2, highlightbackground="#ffd34d")
-        caixa.pack()
-        self.lbl_bau = tk.Label(caixa, bg="#120d24", fg="#ffd34d", font=("Segoe UI", fs, "bold"), anchor="w")
-        self.lbl_tes = tk.Label(caixa, bg="#120d24", fg="#6fe3ff", font=("Segoe UI", fs, "bold"), anchor="w")
-        self.lbl_bau.pack(fill="x")
-        self.lbl_tes.pack(fill="x")
+        self.lbl_placar = tk.Label(self.win, bg=COR_CHAVE, bd=0)
+        self.lbl_placar.pack(anchor="w")
+        self._placar = None
+        caixa = self.caixa_rota = tk.Frame(self.win, bg="#120d24", padx=10, pady=4,
+                                           highlightthickness=2, highlightbackground="#ffd34d")
         fr = max(9, fs - 5)
         self.lbl_rota1 = tk.Label(caixa, bg="#120d24", fg="white", font=("Segoe UI", fr, "bold"), anchor="w")
         self.lbl_rota2 = tk.Label(caixa, bg="#120d24", fg="#b9b0d9", font=("Segoe UI", fr - 1), anchor="w")
@@ -469,11 +595,13 @@ class Overlay:
             if self._rota_visivel:
                 for w in (self.lbl_rota1, self.lbl_rota2, self.lbl_mapa):
                     w.pack_forget()
+                self.caixa_rota.pack_forget()
                 self._rota_visivel = False
             self.posicionar()
             return
         if not self._rota_visivel:
-            self.lbl_rota1.pack(fill="x", pady=(6, 0))
+            self.caixa_rota.pack(anchor="w", padx=(30, 0), pady=(2, 0))
+            self.lbl_rota1.pack(fill="x")
             self.lbl_rota2.pack(fill="x")
             self._rota_visivel = True
         self.lbl_rota1.config(text=linha1)
@@ -498,8 +626,13 @@ class Overlay:
         u.SetWindowLongW(hwnd, GWL_EXSTYLE, estilo | 0x80000 | 0x20 | 0x80 | 0x08000000)
 
     def atualizar(self, baus, tesouros):
-        self.lbl_bau.config(text=f"BAÚS   {baus}")
-        self.lbl_tes.config(text=f"TESOUROS   {tesouros}")
+        chave = (baus, tesouros)
+        if chave != self._placar:
+            from PIL import ImageTk
+            self._placar = chave
+            img = desenhar_placar(baus, tesouros, self.cfg["overlay_tamanho_fonte"] / 16)
+            self._placar_ref = ImageTk.PhotoImage(img)
+            self.lbl_placar.config(image=self._placar_ref)
         self.posicionar()
 
     def posicionar(self):
@@ -597,6 +730,13 @@ class App:
         self._check(op, "Detecção automática", self.var_auto, self.alternar_auto).pack(side="left")
         self.var_overlay = tk.BooleanVar(value=self.cfg["overlay_ativo"])
         self._check(op, "Mostrar no jogo", self.var_overlay, self.alternar_overlay).pack(side="left", padx=8)
+        op3 = tk.Frame(r, bg=BG)
+        op3.pack(fill="x", padx=12)
+        self.var_fim_auto = tk.BooleanVar(value=self.cfg["finalizar_no_fim_da_partida"])
+        self._check(op3, "Finalizar sozinho no fim de cada partida", self.var_fim_auto,
+                    self.alternar_fim_auto).pack(side="left")
+        self.lbl_sessao = tk.Label(op3, text="", bg=BG, fg=OURO, font=("Segoe UI", 8))
+        self.lbl_sessao.pack(side="left", padx=4)
 
         op2 = tk.Frame(r, bg=BG)
         op2.pack(fill="x", padx=12, pady=4)
@@ -639,10 +779,17 @@ class App:
                                values=(f"{p['numero']}ª", p["baus"], p["tesouros"], p["fim"] or ""))
         self.overlay.atualizar(d.baus, d.tesouros)
         self.atualizar_rota_overlay()
+        self.lbl_sessao.config(text="" if self.cfg["finalizar_no_fim_da_partida"]
+                               else "(somando tudo até você apertar F9)")
         n = {t: len(self.detector.modelos[t]) for t in TIPOS}
         self.lbl_modelos.config(text=f"modelos carregados: {n['bau']} baú • {n['tesouro']} tesouro • {n['fim']} fim")
         if self.icone:
             self.icone.title = f"Baús {d.baus} • Tesouros {d.tesouros} (total {d.total_baus})"
+
+    def alternar_fim_auto(self):
+        self.cfg["finalizar_no_fim_da_partida"] = self.var_fim_auto.get()
+        salvar_config(self.cfg)
+        self.atualizar()
 
     # ---- rotas
     @property
@@ -741,10 +888,15 @@ class App:
                 ev = self.fila.get_nowait()
                 if ev == "sair":
                     return self.sair()
+                fim_auto = self.cfg["finalizar_no_fim_da_partida"]
                 if isinstance(ev, tuple) and ev[0] == "fim":
-                    self.finalizar("automático", ev[1])
+                    if fim_auto:
+                        self.finalizar("automático", ev[1])
+                    elif self.rota:
+                        self.rota.reiniciar()   # sessão longa: a rota recomeça a cada partida
                 elif isinstance(ev, tuple) and ev[0] == "tesouros_fim":
-                    d.tesouros_tela_final(ev[1])
+                    if fim_auto:
+                        d.tesouros_tela_final(ev[1])
                 elif isinstance(ev, tuple) and ev[0] == "modelo":
                     self.janela_recorte(ev[1], ev[2])
                 elif ev in acoes:
